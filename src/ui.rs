@@ -6,6 +6,17 @@ use ratatui::widgets::{Block, Borders, Clear, List, ListItem, Padding, Paragraph
 
 
 pub fn draw(f: &mut Frame, app: &mut App) {
+    draw_screen(f, app);
+    // Text from git, logs or the config may hold a tab or an escape code. Sent as is, it
+    // moves the terminal's cursor and garbles the screen until a full redraw.
+    for cell in &mut f.buffer_mut().content {
+        if cell.symbol().contains(char::is_control) {
+            cell.set_symbol(" ");
+        }
+    }
+}
+
+fn draw_screen(f: &mut Frame, app: &mut App) {
     crate::theme::set(app.theme);
     paint(f, f.area());
     if crate::dash::fits(f.area()) && app.error.is_none() {
@@ -71,7 +82,10 @@ fn draw_picker(f: &mut Frame, app: &App) {
         ));
     }
     if let Some(e) = &p.error {
-        lines.push(Line::styled(format!(" ✗ {e}"), Style::new().fg(th().bad)));
+        for (i, part) in wrap_words(e, inner_w.saturating_sub(2)).into_iter().take(4).enumerate() {
+            let mark = if i == 0 { " ✗ " } else { "   " };
+            lines.push(Line::styled(format!("{mark}{part}"), Style::new().fg(th().bad)));
+        }
     }
     if p.busy {
         lines.push(Line::styled(" switching…", Style::new().fg(th().busy)));
@@ -126,6 +140,31 @@ fn draw_picker(f: &mut Frame, app: &App) {
         ),
         area,
     );
+}
+
+/// Breaks `s` into lines of at most `width` characters, between words where it can.
+fn wrap_words(s: &str, width: usize) -> Vec<String> {
+    let width = width.max(1);
+    let mut lines = Vec::new();
+    let mut line = String::new();
+    for word in s.split_whitespace() {
+        let used = line.chars().count();
+        if used > 0 && used + 1 + word.chars().count() > width {
+            lines.push(std::mem::take(&mut line));
+        } else if used > 0 {
+            line.push(' ');
+        }
+        for c in word.chars() {
+            if line.chars().count() == width {
+                lines.push(std::mem::take(&mut line));
+            }
+            line.push(c);
+        }
+    }
+    if !line.is_empty() {
+        lines.push(line);
+    }
+    lines
 }
 
 /// Fills `area` with the theme's background and text colour (nothing for a

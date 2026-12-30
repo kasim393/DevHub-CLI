@@ -275,8 +275,8 @@ pub fn switch_branch(path: &Path, b: &BranchItem) -> Result<String, String> {
         Ok(b.name.clone())
     } else {
         let err = String::from_utf8_lossy(&out.stderr);
-        // git's first lines say why; the rest is advice.
-        Err(err.lines().filter(|l| !l.trim().is_empty()).take(3).collect::<Vec<_>>().join(" "))
+        // git's first lines say why; the rest is advice. It indents file names with a tab.
+        Err(err.lines().map(str::trim).filter(|l| !l.is_empty()).take(3).collect::<Vec<_>>().join(" "))
     }
 }
 
@@ -923,7 +923,8 @@ mod tests {
         assert_eq!(changed_count(&work), 1);
         let feat = list.iter().find(|b| b.name == "feat").unwrap().clone();
         let err = switch_branch(&work, &feat).unwrap_err();
-        assert!(!err.is_empty());
+        assert!(err.contains("a.txt"), "names the clashing file: {err}");
+        assert!(!err.contains(char::is_control), "{err:?}");
         assert_eq!(git_branch(&work).as_deref(), Some("main"), "stayed put");
 
         // Pull: brings in new commits, then says it's up to date.

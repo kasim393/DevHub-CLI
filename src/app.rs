@@ -587,13 +587,14 @@ impl App {
                     self.load_git(true);
                     self.flash(format!("✓ {project} is on {branch}"));
                 }
-                Err(e) => {
-                    if let Some(p) = self.picker.as_mut() {
+                // The picker stays open and shows why; a toast would only repeat it.
+                Err(e) => match self.picker.as_mut() {
+                    Some(p) => {
                         p.busy = false;
-                        p.error = Some(e.clone());
+                        p.error = Some(e);
                     }
-                    self.flash(format!("✗ {e}"));
-                }
+                    None => self.flash(format!("✗ {e}")),
+                },
             },
             Msg::Stats(list) => {
                 self.stats = list.into_iter().map(|(pid, cpu, mem)| (pid, (cpu, mem))).collect();
@@ -2345,6 +2346,46 @@ path = '{dir}'
         assert!(app.picker.is_none() && app.mode == Mode::Normal);
     }
 
+
+    /// git indents the clashing files with a tab. A tab that reaches the terminal moves its
+    /// cursor, and everything drawn after it lands in the wrong place.
+    #[test]
+    fn a_refused_switch_leaves_the_screen_intact() {
+        use ratatui::backend::TestBackend;
+        use ratatui::Terminal;
+        let mut app = app_with("[[repos]]
+name = \"web\"
+path = '{dir}'
+");
+        let path = PathBuf::from(".");
+        app.picker = Some(Picker {
+            path: path.clone(),
+            project: "web".into(),
+            items: vec![proc::BranchItem { name: "main".into(), remote: None, when: "now".into(), subject: "tab\there".into(), current: false }],
+            filter: String::new(),
+            sel: 0,
+            changed: 1,
+            busy: true,
+            error: None,
+            fetching: false,
+            fetch_error: None,
+        });
+        app.mode = Mode::Branches;
+        let e = "error: Your local changes to the following files would be overwritten by checkout: \tsrc/a.txt";
+        app.on_msg(Msg::Switched { path, result: Err(e.into()) });
+        assert!(!app.picker.as_ref().unwrap().busy, "another branch can be picked");
+        for (w, h) in [(160, 45), (80, 24)] {
+            for toast in [None, Some(e)] {
+                app.toast = toast.map(|t| (t.to_string(), Instant::now()));
+                let mut term = Terminal::new(TestBackend::new(w, h)).unwrap();
+                term.draw(|f| crate::ui::draw(f, &mut app)).unwrap();
+                let cells = &term.backend().buffer().content;
+                assert!(!cells.iter().any(|c| c.symbol().contains(char::is_control)), "control character at {w}x{h}");
+                let text: String = cells.iter().map(|c| c.symbol()).collect();
+                assert!(text.contains("src/a.txt"), "the clashing file is readable at {w}x{h}");
+            }
+        }
+    }
 
     /// Renders the dashboard with sample data and prints it (run with --nocapture to look).
     /// With DEVHUB_SCREENSHOT=<file.svg> it also writes the screen as an SVG image
